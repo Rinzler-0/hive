@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(hive:*)",
+      "Bash(bin/*)",
+      "Bash(tmux *)",
+      "Bash(mkdir *)",
+      "Bash(chmod *)",
+      "Bash(cat *)",
+      "Bash(ls *)",
+      "Bash(pwd)",
+      "Bash(date *)",
+      "Bash(env *)",
+      "Bash(python3 *)",
+      "Bash(git *)"
+    ]
+  }
+}

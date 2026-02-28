@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# ============================================================================
+# hive -- Entry point for the Hive autonomous orchestrator
+#
+# Creates a tmux session and launches Claude Code as the "brain" that
+# decomposes tasks, spawns workers, monitors progress, and verifies results.
+#
+# Usage:
+#   hive                    Start the brain with no initial task
+#   hive "fix the auth bug" Start the brain with an initial task
+#   hive -h | --help        Show this help message
+#
+# The brain runs in the hive repo directory (~/hive) where CLAUDE.md lives,
+# so Claude Code picks up the orchestrator protocol automatically.
+# ============================================================================
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+HIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SESSION_NAME="hive"
+BRAIN_WINDOW="hive-brain"
+
+# ---------------------------------------------------------------------------
+# Usage
+# ---------------------------------------------------------------------------
+usage() {
+    cat <<'HELP'
+Usage: hive [OPTIONS] [TASK]
+
+Start the Hive orchestrator. Launches Claude Code as the brain inside a tmux
+session, ready to decompose and delegate tasks to worker panes.
+
+Arguments:
+  TASK              Optional initial task to pass to the brain.
+                    If provided, the brain begins working on it immediately.
+
+Options:
+  -h, --help        Show this help message and exit.
+
+Examples:
+  hive                              # Interactive brain session
+  hive "refactor the auth module"   # Brain starts with a task
+  hive "run all tests and fix failures"
+HELP
+    exit 0
+}
+
+# ---------------------------------------------------------------------------
+# Dependency checks
+# ---------------------------------------------------------------------------
+check_dependencies() {
+    if ! command -v tmux &>/dev/null; then
+        echo "Error: tmux is not installed." >&2
+        echo "Install it with: sudo apt install tmux  (or your package manager)" >&2
+        exit 1
+    fi
+
+    if ! command -v claude &>/dev/null; then
+        echo "Error: claude (Claude Code CLI) is not found in PATH." >&2
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Handle existing session
+# ---------------------------------------------------------------------------
+handle_existing_session() {
+    if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+        echo "A '${SESSION_NAME}' tmux session already exists."
+        echo ""
+        echo "  [a] Attach to the existing session"
+        echo "  [k] Kill it and start fresh"
+        echo "  [q] Quit"
+        echo ""
+        read -rp "Choice [a/k/q]: " choice
+        case "${choice,,}" in
+            a)
+                exec tmux attach-session -t "$SESSION_NAME"
+                ;;
+            k)
+                echo "Killing existing session..."
+                tmux kill-session -t "$SESSION_NAME"
+                ;;
+            q)
+                echo "Aborted."
+                exit 0
+                ;;
+            *)
+                echo "Invalid choice. Aborting." >&2
+                exit 1
+                ;;
+        esac
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Create session and launch brain
+# ---------------------------------------------------------------------------
+create_session() {
+    local initial_task="${1:-}"
+
+    # Create a detached tmux session with 256-color support
+    tmux new-session \
+        -d \
+        -s "$SESSION_NAME" \
+        -n "$BRAIN_WINDOW" \
+        -x 220 \
+        -y 55
+
+    # Set 256-color terminal for the session
+    tmux set-option -t "$SESSION_NAME" default-terminal "tmux-256color"
+
+    # Unset CLAUDECODE in the tmux session environment so that worker panes
+    # spawned later do not inherit the nested-session protection flag.
+    tmux set-environment -t "$SESSION_NAME" -u CLAUDECODE 2>/dev/null || true
+
+    # Build the brain command. We use `env -u CLAUDECODE` to bypass Claude
+    # Code's nested session protection for this initial launch as well.
+    local brain_cmd
+    if [[ -n "$initial_task" ]]; then
+        # With an initial task: launch claude in interactive mode and send
+        # the task as the first prompt. Using -p would exit after one
+        # response; instead we start interactive and feed the task via
+        # tmux send-keys so the brain stays alive for follow-up work.
+        brain_cmd="cd ${HIVE_DIR} && env -u CLAUDECODE claude"
+    else
+        brain_cmd="cd ${HIVE_DIR} && env -u CLAUDECODE claude"
+    fi
+
+    # Send the brain command to pane 0
+    tmux send-keys -t "${SESSION_NAME}:${BRAIN_WINDOW}" "$brain_cmd" C-m
+
+    # If an initial task was provided, wait briefly for Claude to start,
+    # then send the task as input
+    if [[ -n "$initial_task" ]]; then
+        # Give Claude Code a moment to initialize and present its prompt
+        sleep 3
+        tmux send-keys -t "${SESSION_NAME}:${BRAIN_WINDOW}" "$initial_task" C-m
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+main() {
+    # Parse flags
+    case "${1:-}" in
+        -h|--help)
+            usage
+            ;;
+    esac
+
+    # Collect the initial task (all remaining args joined)
+    local initial_task=""
+    if [[ $# -gt 0 ]]; then
+        initial_task="$*"
+    fi
+
+    check_dependencies
+    handle_existing_session
+
+    echo "Starting Hive orchestrator..."
+    create_session "$initial_task"
+
+    # Attach to the session
+    if [[ -n "${TMUX:-}" ]]; then
+        # Already inside tmux: switch to the new session
+        tmux switch-client -t "$SESSION_NAME"
+    else
+        tmux attach-session -t "$SESSION_NAME"
+    fi
+}
+
+main "$@"

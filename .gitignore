@@ -1,0 +1,15 @@
+# Runtime data (created per-session, not committed)
+sessions/
+
+# Brain's persistent learning (personal to each user)
+memory/
+
+# Logs
+*.log
+
+# Claude Code local state
+.claude/projects/
+
+# OS files
+.DS_Store
+Thumbs.db
